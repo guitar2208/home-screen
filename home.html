@@ -1,0 +1,59 @@
+<!DOCTYPE html>
+<html lang="th">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <meta name="robots" content="noindex">
+  <meta name="referrer" content="no-referrer">
+  <title>หน้าจอบ้านยาย</title>
+  <link rel="icon" href="icon.svg" type="image/svg+xml">
+  <link rel="stylesheet" href="style.css">
+</head>
+<body class="home-page">
+  <main id="idleView" class="home-screen">
+    <div id="clockWrap" class="home-clock-wrap">
+      <div id="clockTime" class="home-clock">--:--</div>
+      <div id="clockDate" class="home-date"></div>
+      <div class="home-status-line" role="status" aria-live="polite">
+        <span id="statusDot" class="status-dot connecting"></span>
+        <span id="statusLabel">กำลังเชื่อมต่อ...</span>
+      </div>
+    </div>
+  </main>
+
+  <section id="noSecretView" class="home-screen hidden">
+    <div class="home-error-box">
+      <h1>ไม่พบลิงก์ครอบครัว</h1>
+      <p>กรุณาเปิดลิงก์หน้าจอบ้านยาย (home.html) ที่สร้างจากหน้าตั้งค่าครอบครัว</p>
+    </div>
+  </section>
+
+  <section id="startOverlay" class="home-start-overlay hidden">
+    <button id="startBtn" class="btn btn-home-start" type="button">แตะเพื่อเริ่มใช้งาน</button>
+  </section>
+
+  <section id="ringingView" class="home-ringing hidden" aria-live="assertive">
+    <div id="ringingName" class="home-ringing-title">กำลังโทรมา</div>
+    <p class="home-ringing-sub">กำลังจะรับสายอัตโนมัติ...</p>
+    <button id="declineBtn" class="btn btn-home-decline" type="button">ไม่รับสาย</button>
+  </section>
+
+  <section id="incallView" class="home-incall hidden" aria-label="หน้าจอการสนทนา">
+    <video id="remoteVideo" class="home-remote-video" autoplay playsinline></video>
+    <video id="selfVideo" class="home-self-video" autoplay playsinline muted></video>
+    <div class="home-call-top">
+      <div id="callerNameLabel" class="home-caller-name"></div>
+      <div class="home-cam-indicator">
+        <span class="home-cam-dot"></span>
+        <span>กล้องเปิดอยู่</span>
+      </div>
+    </div>
+    <div class="home-call-bottom">
+      <button id="hangupBtn" class="btn btn-home-hangup" type="button">วางสาย</button>
+    </div>
+  </section>
+
+  <script src="https://cdn.jsdelivr.net/npm/peerjs@1.5.5/dist/peerjs.min.js" integrity="sha256-dgTYwxvsTxNLDRXC2AsdCV6hivAFNU9DnxQpH817QWg=" crossorigin="anonymous"></script>
+  <script type="module" src="home.js"></script>
+</body>
+</html>

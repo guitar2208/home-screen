@@ -1,0 +1,50 @@
+<!DOCTYPE html>
+<html lang="th">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <meta name="robots" content="noindex">
+  <meta name="referrer" content="no-referrer">
+  <title>โทรหายาย</title>
+  <link rel="icon" href="icon.svg" type="image/svg+xml">
+  <link rel="apple-touch-icon" href="icon-180.png">
+  <link rel="stylesheet" href="style.css">
+</head>
+<body class="caller-page">
+  <main id="lobbyView" class="caller-shell">
+    <header class="caller-header">
+      <h1 class="caller-title">โทรหายาย</h1>
+      <p id="statusText" class="caller-status" role="status" aria-live="polite"></p>
+    </header>
+
+    <section class="card">
+      <label class="field-label" for="nameInput">ชื่อผู้โทร</label>
+      <input
+        id="nameInput"
+        class="text-input"
+        type="text"
+        maxlength="24"
+        autocomplete="name"
+        placeholder="เช่น ต้า"
+      >
+    </section>
+
+    <button id="callBtn" class="btn btn-call" type="button">โทรหายาย</button>
+    <p class="caller-note">ยายไม่ต้องกดรับ จอจะรับสายเองหลังเสียงเตือน</p>
+  </main>
+
+  <section id="callView" class="caller-call-view hidden" aria-label="หน้าจอการสนทนา">
+    <video id="remoteVideo" class="caller-remote-video" autoplay playsinline></video>
+    <video id="selfVideo" class="caller-self-video" autoplay playsinline muted></video>
+    <div id="callBadge" class="caller-call-badge">กำลังเชื่อมต่อ</div>
+    <div class="caller-controls">
+      <button id="muteBtn" class="btn btn-secondary" type="button">ปิดไมค์</button>
+      <button id="switchCamBtn" class="btn btn-secondary" type="button">สลับกล้อง</button>
+      <button id="hangupBtn" class="btn btn-danger" type="button">วางสาย</button>
+    </div>
+  </section>
+
+  <script src="https://cdn.jsdelivr.net/npm/peerjs@1.5.5/dist/peerjs.min.js" integrity="sha256-dgTYwxvsTxNLDRXC2AsdCV6hivAFNU9DnxQpH817QWg=" crossorigin="anonymous"></script>
+  <script type="module" src="caller.js"></script>
+</body>
+</html>

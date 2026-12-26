@@ -1,0 +1,5 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 192 192" role="img" aria-label="โทรหายาย">
+  <rect width="192" height="192" rx="42" fill="#16a34a"/>
+  <path d="M52 62c0-11 9-20 20-20h48c11 0 20 9 20 20v16l24-14c4-2 8 1 8 5v54c0 4-4 7-8 5l-24-14v16c0 11-9 20-20 20H72c-11 0-20-9-20-20V62z" fill="#ffffff"/>
+  <circle cx="96" cy="96" r="16" fill="#16a34a"/>
+</svg>
