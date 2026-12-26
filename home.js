@@ -11,6 +11,7 @@ import {
   stopStream,
   whenConnected,
 } from './common.js';
+import { createDirectMedia } from './direct.js';
 
 const yaiState = { state: 'idle' };
 window.__yai = yaiState;
@@ -190,20 +191,27 @@ function stopAnnouncement() {
 function startAnnouncement(name) {
   stopAnnouncement();
   const run = announceRun;
-  const voices = thaiVoices();
-  const speak = (index) => {
-    if (run !== announceRun || index >= voices.length) return;
+  const failed = new Set();
+  const speak = () => {
+    if (run !== announceRun) return;
+    // Read the list every time: the voice on the device can turn up later than the online ones.
+    const voice = thaiVoices().find((v) => !failed.has(v.voiceURI));
+    if (!voice) {
+      announceTimer = setTimeout(speak, 500);
+      return;
+    }
     let settled = false;
-    const next = (nextIndex, delayMs) => {
+    const next = (worked, delayMs) => {
       if (settled || run !== announceRun) return;
       settled = true;
+      if (!worked) failed.add(voice.voiceURI);
       if (!chimeTimer) startChime();
       if (announceTimer) clearTimeout(announceTimer);
-      announceTimer = setTimeout(() => speak(nextIndex), delayMs);
+      announceTimer = setTimeout(speak, delayMs);
     };
     const line = new SpeechSynthesisUtterance(`มีสายเข้าค่ะ ${name} โทรมา`);
-    line.voice = voices[index];
-    line.lang = voices[index].lang;
+    line.voice = voice;
+    line.lang = voice.lang;
     line.rate = 0.9;
     line.volume = 1;
     line.onstart = () => {
@@ -213,15 +221,15 @@ function startAnnouncement(name) {
       stopChime();
       yaiState.announced = line.text;
     };
-    line.onend = () => next(index, 1200);
-    line.onerror = () => next(index + 1, 100);
+    line.onend = () => next(true, 1200);
+    line.onerror = () => next(false, 100);
     announceTimer = setTimeout(() => {
-      next(index + 1, 100);
+      next(false, 100);
       window.speechSynthesis.cancel();
     }, 2500);
     window.speechSynthesis.speak(line);
   };
-  announceTimer = setTimeout(() => speak(0), 1200);
+  announceTimer = setTimeout(speak, 1200);
 }
 
 function clearSessionTimers(session) {
@@ -368,7 +376,7 @@ async function beginAnswer(session) {
   }, 25000);
 
   try {
-    session.conn.send({ type: 'ready' });
+    session.conn.send({ type: 'ready', direct: true });
   } catch {
     endSession(session, false);
   }
@@ -457,6 +465,7 @@ function handleIncomingDataConn(conn) {
         name: callerName,
         conn,
         mediaCall: null,
+        direct: null,
         localStream: null,
         phase: 'ringing',
         lastHeard: Date.now(),
@@ -493,6 +502,8 @@ function handleIncomingDataConn(conn) {
 
     if (msg.type === 'bye') {
       endSession(activeSession, false);
+    } else if (msg.type === 'offer' || msg.type === 'ice') {
+      handleDirectMedia(activeSession, msg);
     }
   });
 
@@ -517,10 +528,51 @@ function handleIncomingDataConn(conn) {
   });
 }
 
+function showRemoteStream(session, remoteStream) {
+  if (activeSession !== session) return;
+  remoteVideo.muted = false;
+  remoteVideo.volume = 1;
+  remoteVideo.srcObject = remoteStream;
+  remoteVideo.play().catch(() => {});
+}
+
+function showIncall(session) {
+  if (activeSession !== session) return;
+  if (session.mediaTimer) {
+    clearTimeout(session.mediaTimer);
+    session.mediaTimer = null;
+  }
+  session.phase = 'incall';
+  setState('incall');
+
+  callerNameLabel.textContent = session.name;
+  ringingView.classList.add('hidden');
+  incallView.classList.remove('hidden');
+}
+
+// Only reached for the authenticated caller, and only after the call has been answered.
+function handleDirectMedia(session, msg) {
+  if (!session.direct) {
+    if (session.phase !== 'ringing-done' || session.mediaCall) return;
+    session.direct = createDirectMedia({
+      conn: session.conn,
+      stream: session.localStream,
+      extraTurn: config.extraTurn,
+      onStream: (remoteStream) => showRemoteStream(session, remoteStream),
+      onFail: () => endSession(session, true),
+    });
+    session.mediaCall = session.direct;
+    whenConnected(session.direct, () => showIncall(session));
+  }
+  session.direct.handle(msg);
+}
+
+// Callers whose phone still has the previous version of the page
 function handleIncomingMediaCall(call) {
   if (
     !activeSession ||
     activeSession.phase !== 'ringing-done' ||
+    activeSession.mediaCall ||
     call.peer !== activeSession.peerId
   ) {
     try {
@@ -541,27 +593,9 @@ function handleIncomingMediaCall(call) {
     return;
   }
 
-  call.on('stream', (remoteStream) => {
-    if (activeSession !== session) return;
-    remoteVideo.muted = false;
-    remoteVideo.volume = 1;
-    remoteVideo.srcObject = remoteStream;
-    remoteVideo.play().catch(() => {});
-  });
+  call.on('stream', (remoteStream) => showRemoteStream(session, remoteStream));
 
-  whenConnected(call, () => {
-    if (activeSession !== session) return;
-    if (session.mediaTimer) {
-      clearTimeout(session.mediaTimer);
-      session.mediaTimer = null;
-    }
-    session.phase = 'incall';
-    setState('incall');
-
-    callerNameLabel.textContent = session.name;
-    ringingView.classList.add('hidden');
-    incallView.classList.remove('hidden');
-  });
+  whenConnected(call, () => showIncall(session));
 
   call.on('close', () => {
     if (activeSession === session) {

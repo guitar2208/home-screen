@@ -9,6 +9,7 @@ import {
   stopStream,
   whenConnected,
 } from './common.js';
+import { createDirectMedia } from './direct.js';
 
 const yaiState = { state: 'idle' };
 window.__yai = yaiState;
@@ -157,6 +158,7 @@ async function startCall() {
     peer: null,
     conn: null,
     mediaCall: null,
+    direct: null,
     localStream: null,
     facingMode: 'user',
     muted: false,
@@ -330,23 +332,40 @@ async function startCall() {
             }
           }, 25000);
 
-          const call = peer.call(targetHomeId, session.localStream);
-          session.mediaCall = call;
-
-          call.on('stream', (remoteStream) => {
+          const showStream = (remoteStream) => {
             if (activeSession !== session) return;
             remoteVideo.srcObject = remoteStream;
             remoteVideo.play().catch(() => {});
-          });
-
-          whenConnected(call, () => {
+          };
+          const showIncall = () => {
             if (activeSession !== session) return;
             if (session.mediaTimer) {
               clearTimeout(session.mediaTimer);
               session.mediaTimer = null;
             }
             setState('incall', 'คุยอยู่', 'ok');
-          });
+          };
+
+          if (msg.direct === true) {
+            session.direct = createDirectMedia({
+              conn,
+              stream: session.localStream,
+              extraTurn: config.extraTurn,
+              onStream: showStream,
+              onFail: () => endCall(session, 'error', 'เชื่อมต่อไม่สำเร็จ', 'error', true),
+            });
+            session.mediaCall = session.direct;
+            whenConnected(session.direct, showIncall);
+            session.direct.start();
+            break;
+          }
+
+          // The home screen still has the previous version of the page
+          const call = peer.call(targetHomeId, session.localStream);
+          session.mediaCall = call;
+
+          call.on('stream', showStream);
+          whenConnected(call, showIncall);
 
           call.on('close', () => {
             if (activeSession === session) {
@@ -361,6 +380,10 @@ async function startCall() {
           });
           break;
         }
+        case 'answer':
+        case 'ice':
+          if (session.direct) session.direct.handle(msg);
+          break;
         case 'ping':
           break;
         case 'bye':
@@ -402,8 +425,8 @@ async function startCall() {
   peer.on('error', (err) => {
     if (activeSession !== session) return;
     yaiState.detail = (err && err.type) || String(err);
-    // Losing the signalling server does not affect a call that is already running.
-    if (yaiState.state === 'incall') return;
+    // Losing the signalling server does not matter once the screens are linked to each other.
+    if (yaiState.state === 'incall' || (session.conn && session.conn.open)) return;
     if (err && err.type === 'peer-unavailable') {
       lookAgain();
     } else {
