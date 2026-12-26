@@ -51,10 +51,12 @@ function clearSessionTimers(session) {
   if (!session) return;
   if (session.connectTimer) clearTimeout(session.connectTimer);
   if (session.mediaTimer) clearTimeout(session.mediaTimer);
+  if (session.retryTimer) clearTimeout(session.retryTimer);
   if (session.countdownTimer) clearInterval(session.countdownTimer);
   if (session.pingTimer) clearInterval(session.pingTimer);
   if (session.watchdogTimer) clearInterval(session.watchdogTimer);
   session.connectTimer = null;
+  session.retryTimer = null;
   session.mediaTimer = null;
   session.countdownTimer = null;
   session.pingTimer = null;
@@ -220,13 +222,44 @@ async function startCall() {
     }
   }, 25000);
 
-  peer.on('open', (myId) => {
+  // The home screen may be reconnecting, so keep looking for a while before giving up.
+  const giveUpAt = Date.now() + 15000;
+  const lookAgain = () => {
+    // One attempt can report this several times; also ignore late reports once connected.
+    if (activeSession !== session || session.retryTimer) return;
+    if (yaiState.state !== 'connecting' || (session.conn && session.conn.open)) return;
+    if (Date.now() >= giveUpAt) {
+      endCall(session, 'offline', `จอที่บ้านยายไม่ออนไลน์ (รหัส ${targetHomeId.slice(4, 8)})`, 'error', false);
+      return;
+    }
+    const old = session.conn;
+    session.conn = null;
+    try {
+      if (old) old.close();
+    } catch {
+      // Ignore
+    }
+    setState('connecting', 'กำลังหาจอที่บ้านยาย', 'warn');
+    // The signalling server stays silent when asked again too soon, so leave a gap.
+    session.retryTimer = setTimeout(() => {
+      session.retryTimer = null;
+      connectHome();
+    }, 3000);
+  };
+
+  const connectHome = () => {
     if (activeSession !== session) return;
+    const myId = peer.id;
     const conn = peer.connect(targetHomeId, {
       reliable: true,
       serialization: 'json',
     });
     session.conn = conn;
+    // The offer can get lost, or the server may not report "not found": no answer means look again.
+    setTimeout(() => {
+      const pc = conn.peerConnection;
+      if (session.conn === conn && (!pc || pc.signalingState === 'have-local-offer')) lookAgain();
+    }, 6000);
 
     conn.on('open', () => {
       if (activeSession !== session) return;
@@ -347,16 +380,23 @@ async function startCall() {
     });
 
     conn.on('close', () => {
-      if (activeSession === session) {
+      if (activeSession === session && session.conn === conn) {
         endCall(session, 'ended', 'วางสายแล้ว', '', false);
       }
     });
 
     conn.on('error', () => {
-      if (activeSession === session) {
+      if (activeSession === session && session.conn === conn) {
         endCall(session, 'error', 'เชื่อมต่อไม่สำเร็จ', 'error', false);
       }
     });
+  };
+
+  let started = false;
+  peer.on('open', () => {
+    if (started) return;
+    started = true;
+    connectHome();
   });
 
   peer.on('error', (err) => {
@@ -365,7 +405,7 @@ async function startCall() {
     // Losing the signalling server does not affect a call that is already running.
     if (yaiState.state === 'incall') return;
     if (err && err.type === 'peer-unavailable') {
-      endCall(session, 'offline', 'จอที่บ้านยายไม่ออนไลน์', 'error', false);
+      lookAgain();
     } else {
       endCall(session, 'error', 'เชื่อมต่อไม่สำเร็จ', 'error', false);
     }

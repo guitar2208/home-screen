@@ -45,6 +45,10 @@ let activeSession = null;
 let wakeLock = null;
 let audioCtx = null;
 let chimeTimer = null;
+let announceTimer = null;
+let announceRun = 0;
+
+const RING_SECONDS = 8;
 let lastClockMinute = -1;
 
 const timeFormatter = new Intl.DateTimeFormat('th-TH', {
@@ -143,7 +147,7 @@ function playChimeBurst() {
     osc.type = 'sine';
     osc.frequency.setValueAtTime(freq, now + idx * 0.16);
     gain.gain.setValueAtTime(0.001, now + idx * 0.16);
-    gain.gain.exponentialRampToValueAtTime(0.22, now + idx * 0.16 + 0.03);
+    gain.gain.exponentialRampToValueAtTime(0.6, now + idx * 0.16 + 0.03);
     gain.gain.exponentialRampToValueAtTime(0.001, now + idx * 0.16 + 0.45);
     osc.connect(gain);
     gain.connect(ctx.destination);
@@ -165,6 +169,61 @@ function stopChime() {
   }
 }
 
+// Voices on the device first: online ones sometimes never start.
+function thaiVoices() {
+  if (!('speechSynthesis' in window)) return [];
+  return window.speechSynthesis
+    .getVoices()
+    .filter((v) => v.lang.toLowerCase().startsWith('th'))
+    .sort((a, b) => Number(b.localService) - Number(a.localService));
+}
+
+function stopAnnouncement() {
+  announceRun += 1;
+  if (announceTimer) clearTimeout(announceTimer);
+  announceTimer = null;
+  if ('speechSynthesis' in window) window.speechSynthesis.cancel();
+}
+
+// Says who is calling, over and over until the call is answered. The chime is silent while the voice
+// speaks and keeps ringing when there is no Thai voice.
+function startAnnouncement(name) {
+  stopAnnouncement();
+  const run = announceRun;
+  const voices = thaiVoices();
+  const speak = (index) => {
+    if (run !== announceRun || index >= voices.length) return;
+    let settled = false;
+    const next = (nextIndex, delayMs) => {
+      if (settled || run !== announceRun) return;
+      settled = true;
+      if (!chimeTimer) startChime();
+      if (announceTimer) clearTimeout(announceTimer);
+      announceTimer = setTimeout(() => speak(nextIndex), delayMs);
+    };
+    const line = new SpeechSynthesisUtterance(`มีสายเข้าค่ะ ${name} โทรมา`);
+    line.voice = voices[index];
+    line.lang = voices[index].lang;
+    line.rate = 0.9;
+    line.volume = 1;
+    line.onstart = () => {
+      if (settled || run !== announceRun) return;
+      if (announceTimer) clearTimeout(announceTimer);
+      announceTimer = null;
+      stopChime();
+      yaiState.announced = line.text;
+    };
+    line.onend = () => next(index, 1200);
+    line.onerror = () => next(index + 1, 100);
+    announceTimer = setTimeout(() => {
+      next(index + 1, 100);
+      window.speechSynthesis.cancel();
+    }, 2500);
+    window.speechSynthesis.speak(line);
+  };
+  announceTimer = setTimeout(() => speak(0), 1200);
+}
+
 function clearSessionTimers(session) {
   if (!session) return;
   if (session.ringTimer) clearTimeout(session.ringTimer);
@@ -182,6 +241,7 @@ function endSession(session, sendBye) {
   activeSession = null;
   session.phase = 'ended';
   clearSessionTimers(session);
+  stopAnnouncement();
   stopChime();
 
   if (sendBye && session.conn && session.conn.open) {
@@ -228,7 +288,7 @@ function endSession(session, sendBye) {
     setStatusIndicator('offline', 'ไม่มีอินเทอร์เน็ต');
     setState('offline');
   } else if (peer && peer.open) {
-    setStatusIndicator('online', 'พร้อมรับสาย');
+    setStatusIndicator('online', `พร้อมรับสาย (รหัส ${targetPeerId.slice(4, 8)})`);
     setState('idle');
   } else {
     setStatusIndicator('connecting', 'กำลังเชื่อมต่อ...');
@@ -267,6 +327,7 @@ async function acquireHomeMedia() {
 
 async function beginAnswer(session) {
   if (activeSession !== session || session.phase !== 'ringing') return;
+  stopAnnouncement();
   stopChime();
   session.phase = 'acquiring';
 
@@ -412,17 +473,18 @@ function handleIncomingDataConn(conn) {
       ringingView.classList.remove('hidden');
 
       try {
-        conn.send({ type: 'ringing', seconds: 4 });
+        conn.send({ type: 'ringing', seconds: RING_SECONDS });
       } catch {
         endSession(session, false);
         return;
       }
 
       startChime();
+      startAnnouncement(callerName);
       startSessionHeartbeat(session);
       session.ringTimer = setTimeout(() => {
         beginAnswer(session);
-      }, 4000);
+      }, RING_SECONDS * 1000);
       return;
     }
 
@@ -530,6 +592,8 @@ function destroyCurrentPeer() {
   if (peer) {
     const old = peer;
     peer = null;
+    // destroy() fires 'disconnected' and 'close'; without this they would schedule another restart, forever.
+    peerGen += 1;
     try {
       old.destroy();
     } catch {
@@ -583,7 +647,7 @@ function createPeer() {
       clearTimeout(disconnectFallbackTimer);
       disconnectFallbackTimer = null;
     }
-    setStatusIndicator('online', 'พร้อมรับสาย');
+    setStatusIndicator('online', `พร้อมรับสาย (รหัส ${targetPeerId.slice(4, 8)})`);
     if (!activeSession) setState('idle');
   });
 
@@ -677,9 +741,50 @@ function createPeer() {
   });
 }
 
+// The signalling link can die without any event (e.g. mobile data ran out) while the screen still
+// says "ready". Look ourselves up the way a caller would, and register again if we are not found.
+let selfCheckRunning = false;
+function selfCheck() {
+  if (selfCheckRunning || activeSession || !navigator.onLine) return;
+  if (!peer || !peer.open || typeof window.Peer !== 'function') return;
+  selfCheckRunning = true;
+  const gen = peerGen;
+  let probe = null;
+  let poll = null;
+  let limit = null;
+  const finish = (found) => {
+    if (!selfCheckRunning) return;
+    selfCheckRunning = false;
+    clearInterval(poll);
+    clearTimeout(limit);
+    try {
+      if (probe) probe.destroy();
+    } catch {
+      // Ignore
+    }
+    if (!found && gen === peerGen && !activeSession) createPeer();
+  };
+  limit = setTimeout(() => finish(false), 20000);
+  try {
+    probe = new window.Peer(undefined, { config: iceConfig(config.extraTurn) });
+  } catch {
+    finish(false);
+    return;
+  }
+  probe.on('error', () => finish(false));
+  probe.on('open', () => {
+    const conn = probe.connect(targetPeerId, { reliable: true, serialization: 'json' });
+    poll = setInterval(() => {
+      const pc = conn && conn.peerConnection;
+      if (pc && pc.signalingState === 'stable' && pc.remoteDescription) finish(true);
+    }, 250);
+  });
+}
+
 async function bootHome() {
   targetPeerId = await homePeerId(config.k);
   acquireWakeLock();
+  thaiVoices(); // the browser loads its voice list on first use
   createPeer();
 
   window.addEventListener('online', () => {
@@ -704,6 +809,8 @@ async function bootHome() {
       }
     }
   }, 30000);
+
+  setInterval(selfCheck, 60000);
 
   // Refresh the signalling connection hourly while idle, in case it died silently.
   setInterval(() => {

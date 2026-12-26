@@ -401,6 +401,33 @@ body.home-page {
   box-shadow: 0 14px 40px rgba(0, 0, 0, 0.45);
 }
 
+/* Big ringing phone and a flashing screen, easy to notice from across the room */
+.home-ringing {
+  animation: home-ring-flash 1s ease-in-out infinite alternate;
+}
+
+.home-ringing::before {
+  content: "📞";
+  font-size: clamp(6rem, 13vw, 12rem);
+  line-height: 1;
+  margin-top: auto;
+  animation: home-ring-shake 0.5s ease-in-out infinite alternate;
+}
+
+.home-ringing .home-ringing-title {
+  margin-top: 24px;
+}
+
+@keyframes home-ring-flash {
+  from { box-shadow: inset 0 0 0 0 #22c55e; }
+  to { box-shadow: inset 0 0 0 36px #22c55e; }
+}
+
+@keyframes home-ring-shake {
+  from { transform: rotate(-14deg); }
+  to { transform: rotate(14deg); }
+}
+
 /* Home in-call view */
 .home-incall {
   position: fixed;
